@@ -1,0 +1,156 @@
+ -- Шаг 1. Полное удаление старых объектов
+ /*DROP TABLE IF EXISTS transactions;
+ DROP TABLE IF EXISTS accounts;
+ DROP TABLE IF EXISTS clients; */
+
+CREATE TABLE clients (
+    client_id serial PRIMARY KEY,
+    name varchar(100) NOT NULL,
+    age integer CHECK (age >= 0),
+    registration_date date NOT NULL
+);
+
+CREATE TABLE accounts (
+    account_id serial PRIMARY KEY,
+    client_id integer REFERENCES clients(client_id) ON DELETE CASCADE,
+    balance decimal(15, 2) NOT NULL CHECK (balance >= 0),
+    open_date date NOT NULL
+);
+
+CREATE TABLE transactions (
+    transaction_id serial PRIMARY KEY,
+    account_id integer REFERENCES accounts(account_id) ON DELETE CASCADE,
+    amount decimal(15, 2) NOT NULL,
+    transaction_date date NOT NULL,
+    transaction_type varchar(50) NOT NULL CHECK (transaction_type IN ('deposit', 'withdrawal'))
+);
+
+
+-- 2. Заполнение таблиц тестовыми данными 
+INSERT INTO clients (name, age, registration_date) VALUES
+('Иван Иванов', 30, '2019-05-15'),
+('Мария Петрова', 25, '2020-01-10'),
+('Алексей Сидоров', 40, '2021-03-22'),
+('Елена Кузнецова', 35, '2020-07-19'),
+('Дмитрий Смирнов', 28, '2022-11-05'),
+('Ольга Васнецова', 50, '2018-12-30'),
+('Сергей Козлов', 33, '2020-06-14'),
+('Анна Морозова', 29, '2021-09-01'),
+('Павел Новиков', 45, '2019-08-25'),
+('Татьяна Павлова', 31, '2020-04-17');
+
+INSERT INTO accounts (client_id, balance, open_date) VALUES
+(1, 15000.00, '2019-05-20'), (1, 5000.00, '2020-02-10'),
+(2, 20000.00, '2020-01-15'),
+(3, 30000.00, '2021-03-25'),
+(4, 10000.00, '2020-07-25'),
+(5, 25000.00, '2022-11-10'),
+(6, 40000.00, '2019-01-05'),
+(7, 12000.00, '2020-06-20'),
+(8, 18000.00, '2021-09-05'),
+(9, 22000.00, '2019-09-01'),
+(10, 15000.00, '2020-04-20');
+
+INSERT INTO transactions (account_id, amount, transaction_date, transaction_type) VALUES
+(1, 1000.00, '2023-01-05', 'deposit'), (1, 500.00, '2023-01-10', 'withdrawal'),
+(2, 2000.00, '2023-02-15', 'deposit'), (2, 1000.00, '2023-02-20', 'withdrawal'),
+(3, 3000.00, '2023-03-25', 'deposit'), (3, 1500.00, '2023-03-30', 'withdrawal'),
+(4, 4000.00, '2023-04-05', 'deposit'), (4, 2000.00, '2023-04-10', 'withdrawal'),
+(5, 5000.00, '2023-05-15', 'deposit'), (5, 2500.00, '2023-05-20', 'withdrawal'),
+(6, 6000.00, '2023-06-25', 'deposit'), (6, 3000.00, '2023-06-30', 'withdrawal'),
+(7, 7000.00, '2023-07-05', 'deposit'), (7, 3500.00, '2023-07-10', 'withdrawal'),
+(8, 8000.00, '2023-08-15', 'deposit'), (8, 4000.00, '2023-08-20', 'withdrawal'),
+(9, 9000.00, '2023-09-25', 'deposit'), (9, 4500.00, '2023-09-30', 'withdrawal'),
+(10, 10000.00, '2023-10-05', 'deposit'), (10, 5000.00, '2023-10-10', 'withdrawal');
+
+
+-- 3. Создание индексов для оптимизации запроса
+-- Индекс на таблицу клиентов для фильтрации по дате регистрации
+CREATE INDEX IF NOT EXISTS idx_clients_registration_date ON clients(registration_date);
+
+-- Индекс на таблицу счетов для поиска всех аккаунтов клиента
+CREATE INDEX IF NOT EXISTS idx_accounts_client_id ON accounts(client_id);
+
+-- Композитный индекс на транзакции: 
+-- сначала фильтр по типу операции, затем группировка/поиск по счету
+CREATE INDEX IF NOT EXISTS idx_transactions_type_account ON transactions(transaction_type, account_id);
+
+-- Индекс на внешний ключ в транзакциях для быстрого соединения со счетами
+CREATE INDEX IF NOT EXISTS idx_transactions_account_id ON transactions(account_id);
+
+
+-- 4. Оптимизированный аналитический запрос
+WITH client_accounts AS (
+    -- Предварительная агрегация данных по счетам (сканирует таблицу accounts только один раз)
+    SELECT 
+        a.client_id,
+        COUNT(a.account_id) as total_accounts,
+        SUM(a.balance) as total_balance
+    FROM accounts a
+    GROUP BY a.client_id
+),
+client_transactions AS (
+    -- Предварительная агрегация данных по транзакциям с фильтрацией типов (сканирует transactions один раз)
+    SELECT 
+        t.account_id,
+        t.transaction_type,
+        COUNT(*) as txn_count
+    FROM transactions t
+    WHERE t.transaction_type IN ('deposit', 'withdrawal')
+    GROUP BY t.account_id, t.transaction_type
+)
+SELECT 
+    c.client_id, 
+    c.name, 
+    c.age,
+    COALESCE(ca.total_accounts, 0) as total_accounts,
+    COALESCE(ca.total_balance, 0) as total_balance,
+    COALESCE(SUM(CASE WHEN ct.transaction_type = 'deposit' THEN ct.txn_count END), 0) as total_deposits,
+    COALESCE(SUM(CASE WHEN ct.transaction_type = 'withdrawal' THEN ct.txn_count END), 0) as total_withdrawals
+FROM clients c
+LEFT JOIN client_accounts ca ON c.client_id = ca.client_id
+LEFT JOIN accounts a ON c.client_id = a.client_id
+LEFT JOIN client_transactions ct ON a.account_id = ct.account_id
+WHERE c.registration_date >= '2020-01-01'
+GROUP BY 
+    c.client_id, 
+    c.name, 
+    c.age,
+    ca.total_accounts,
+    ca.total_balance
+ORDER BY total_balance DESC;
+
+/*Краткое описание внесенных изменений:
+
+1.Устранение коррелированных подзапросов (N+1 проблема). Исходный запрос выполнял четыре скалярных подзапроса для каждой строки из 
+таблицы clients. В оптимизированной версии логика агрегации вынесена в два общих табличных выражения (CTE): client_accounts и 
+client_transactions. Это снижает сложность алгоритма с квадратичной до линейной относительно количества клиентов.
+
+2.Переход к соединениям (JOIN) вместо вложенности. Данные объединяются через LEFT JOIN, что позволяет планировщику PostgreSQL использовать 
+эффективные стратегии хэш-соединений (Hash Join) или слияния отсортированных данных (Merge Join) вместо последовательного выполнения множества 
+подзапросов.
+
+3.Предварительная фильтрация транзакций. В CTE client_transactions добавлено условие WHERE transaction_type IN ('deposit', 'withdrawal').
+Это исключает перенос лишних строк на этап группировки и значительно сокращает объем обрабатываемых данных еще до объединения таблиц.
+
+4.Объединение агрегатных функций по типам операций. Вместо двух отдельных подсчетов депозитов и снятий используется единая группировка 
+внутри CTE. На финальном этапе значения разделяются на разные столбцы с помощью условной агрегации (SUM(CASE ...)), что избавляет от 
+необходимости дублировать соединения с таблицей transactions.
+
+5.Применение индексируемой фильтрации. Условие c.registration_date >= '2020-01-01' перенесено непосредственно к таблице clients до всех 
+соединений. При наличии индекса это позволяет мгновенно отсечь нерелевантные записи, не нагружая последующие этапы обработки.
+
+6.Обработка отсутствующих связей. Функция COALESCE заменяет возможные значения NULL (для клиентов без счетов или транзакций) на нули, 
+обеспечивая корректность вывода согласно бизнес-требованиям.
+
+7.Минимизация избыточности соединений. Таблица accounts теперь выступает связующим звеном между клиентами и их транзакциями, а все основные 
+расчеты по ней перенесены в отдельный CTE, что уменьшает количество сканирований этой таблицы.
+
+8.Создание вспомогательных индексов. Для поддержки нового плана запроса созданы индексы:
+idx_clients_registration_date — для мгновенной выборки новых клиентов.
+idx_accounts_client_id — для быстрого поиска счетов клиента.
+idx_transactions_account_id — для эффективного соединения транзакций со счетами.
+idx_transactions_type_account — композитный индекс (transaction_type, account_id), который покрывает фильтр по типу операции и последующую 
+группировку/поиск по счету. */
+
+

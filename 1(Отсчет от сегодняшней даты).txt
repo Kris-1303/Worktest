@@ -1,0 +1,102 @@
+ -- Шаг 1. Полное удаление старых объектов
+ /* DROP TABLE IF EXISTS user_activity CASCADE;
+ DROP TABLE IF EXISTS user_roles CASCADE;
+ DROP TABLE IF EXISTS users CASCADE;
+ DROP TABLE IF EXISTS activity_types CASCADE; */
+
+
+create table users
+ (
+  id integer primary key
+  , username varchar not null
+  , created_at date not null
+ );
+
+create table user_activity
+ (
+  id integer primary key
+  , user_id integer not null
+  , activity_type_id integer not null
+  , activity_date date not null
+  , foreign key (user_id) references users(id)
+ );
+
+create table activity_types
+ (
+  id integer primary key
+  , name varchar not null
+ );
+
+create table user_roles
+ (
+  id integer primary key
+  , user_id integer not null
+  , role varchar not null
+  , assigned_at date not null
+  , foreign key (user_id) references users(id)
+ );
+
+
+
+insert into users (id, username, created_at) values
+ (1, 'user1', '2024-01-01')
+ , (2, 'user2', '2024-02-15')
+ , (3, 'user3', '2024-03-10')
+ , (4, 'user4', '2024-04-01')
+ , (5, 'user5', '2024-05-01')
+ , (6, 'user6', '2024-06-01');
+
+insert into activity_types (id, name) values
+ (1, 'login')
+ , (2, 'logout')
+ , (3, 'purchase');
+
+insert into user_activity (id, user_id, activity_type_id, activity_date) values
+ (1, 1, 1, '2024-10-01')
+ , (2, 1, 2, '2024-10-05')
+ , (3, 1, 1, '2024-10-10')
+ , (4, 2, 1, '2024-10-15')
+ , (5, 2, 3, '2024-09-20')
+ , (6, 3, 1, '2024-08-25')
+ , (7, 4, 1, '2024-10-22')
+ , (8, 4, 2, '2024-10-25')
+ , (9, 6, 1, '2024-10-05')
+ , (10, 6, 3, '2024-10-10')
+ , (11, 6, 1, '2024-09-30');
+
+insert into user_roles (id, user_id, role, assigned_at) values
+ (1, 1, 'admin', '2024-10-01')
+ , (2, 1, 'moderator', '2024-10-05')
+ , (3, 2, 'user', '2024-10-10')
+ , (4, 4, 'guest', '2024-10-20')
+ , (5, 6, 'editor', '2024-10-15');
+
+-- Шаг 7. Аналитический запрос 
+WITH activity_last_month AS (
+    SELECT 
+        user_id,
+        COUNT(*) AS activities_count
+    FROM user_activity
+    WHERE activity_date >= current_date - interval '1 month'
+      AND activity_date < current_date + interval '1 day' 
+    GROUP BY user_id
+),
+roles_list AS (
+    SELECT 
+        user_id,
+        string_agg(role, ', ' ORDER BY assigned_at) AS roles_concatenated
+    FROM user_roles
+    GROUP BY user_id
+)
+SELECT 
+    u.id,
+    u.username,
+    r.roles_concatenated,
+    COALESCE(a.activities_count, 0) AS activities_count_last_month
+FROM users u
+LEFT JOIN roles_list r ON u.id = r.user_id
+LEFT JOIN activity_last_month a ON u.id = a.user_id
+ORDER BY 
+    a.activities_count DESC NULLS LAST, 
+    u.username ASC;
+ --Поскольку сегодня 11 августа 2026 года, а тестовые данные содержат активности только за 2024 год, выборка activity_last_month везде принимает значение 0. 

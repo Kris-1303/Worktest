@@ -1,0 +1,162 @@
+ -- Шаг 1. Полное удаление старых объектов
+ /* DROP TABLE IF EXISTS transactions;
+DROP TABLE IF EXISTS tranches; */
+
+create table tranches
+ (
+  inn text,
+   credit_num text
+  , account text
+  , operation_datetime timestamp
+  , operation_sum numeric
+  , doc_id numeric
+ );
+
+create table transactions
+ (
+  inn int8
+  , account text
+  , operation_datetime timestamp
+  , operation_sum numeric
+  , ctrg_inn int8
+  , ctrg_account text
+  , doc_id text
+ );
+
+insert into tranches (inn, credit_num, account, operation_datetime, operation_sum, doc_id) values
+ ('1234567890', 'CREDIT001', '40817810000000000001', '2024-01-01 10:00:00', 1000.00, 1)
+ , ('1234567890', 'CREDIT002', '40817810000000000002', '2024-01-05 12:00:00', 1500.00, 2)
+ , ('1234567890', 'CREDIT003', '40817810000000000003', '2024-01-10 14:00:00', 2000.00, 3)
+ , ('2345678901', 'CREDIT004', '40817810000000000004', '2024-02-15 09:30:00', 3000.00, 4)
+ , ('3456789012', 'CREDIT005', '40817810000000000005', '2024-03-20 16:45:00', 5000.00, 5)
+ , ('4567890123', 'CREDIT006', '40817810000000000006', '2024-04-25 11:15:00', 7500.00, 6)
+ , ('5678901234', 'CREDIT007', '40817810000000000007', '2024-05-30 14:20:00', 10000.00, 7)
+ , ('6789012345', 'CREDIT008', '40817810000000000008', '2024-06-10 13:00:00', 12500.00, 8)
+ , ('7890123456', 'CREDIT009', '40817810000000000009', '2024-07-15 10:45:00', 15000.00, 9)
+ , ('8901234567', 'CREDIT010', '40817810000000000010', '2024-08-20 15:30:00', 20000.00, 10); 
+
+insert into transactions (inn, account, operation_datetime, operation_sum, ctrg_inn, ctrg_account, doc_id) values
+ (1234567890, '40817810000000000001', '2024-01-02 10:10:00', 900.00, 9876543210, '40817810000000000014', 'T1')
+ , (2345678901, '40817810000000000004', '2024-02-17 11:20:00', 3500.00, 8765432109, '40817810000000000015', 'T2')
+ , (1234567890, '40817810000000000003', '2024-01-15 14:05:00', 2500.00, 9876543210, '40817810000000000006', 'T3')
+ , (2345678901, '40817810000000000004', '2024-02-16 10:10:00', 3200.00, 8765432109, '40817810000000000007', 'T4')
+ , (7890123456, '40817810000000000009', '2024-07-18 10:15:00', 16000.00, 3210987654, '40817810000000000012', 'T5')
+ , (1234567890, '40817810000000000002', '2024-01-06 12:05:00', 1500.00, 9876543210, '40817810000000000005', 'T6')
+ , (5678901234, '40817810000000000007', '2024-06-01 14:40:00', 11000.00, 5432109876, '40817810000000000010', 'T7')
+ , (6789012345, '40817810000000000008', '2024-06-12 13:50:00', 13000.00, 4321098765, '40817810000000000011', 'T8')
+ , (3456789012, '40817810000000000005', '2024-03-22 15:20:00', 5500.00, 7654321098, '40817810000000000008', 'T9')
+ , (8901234567, '40817810000000000010', '2024-08-22 15:25:00', 15000.00, 2109876543, '40817810000000000013', 'T10')
+ , (1234567890, '40817810000000000001', '2024-01-01 10:05:00', 1000.00, 9876543210, '40817810000000000004', 'T11')
+ , (4567890123, '40817810000000000006', '2024-04-27 11:30:00', 8000.00, 6543210987, '40817810000000000009', 'T12')
+ , (8901234567, '40817810000000000010', '2024-08-25 16:30:00', 5800.00, 7654321098, '40817810000000000016', 'T13');
+
+WITH filtered_tranches AS (
+    SELECT 
+        inn::bigint as inn,
+        credit_num,
+        account,
+        operation_datetime,
+        operation_sum,
+        doc_id
+    FROM tranches
+    WHERE operation_datetime >= '2024-01-01' AND operation_datetime < '2025-01-01'
+),
+filtered_transactions AS (
+    SELECT 
+        inn,
+        account,
+        operation_datetime,
+        operation_sum,
+        ctrg_inn,
+        ctrg_account,
+        doc_id
+    FROM transactions
+    WHERE operation_datetime >= '2024-01-01' AND operation_datetime <= '2025-01-01'
+),
+-- Собираем ВСЕ транзакции в окне для каждого транша
+all_window_tx AS (
+    SELECT 
+        t.inn,
+        t.credit_num,
+        t.account,
+        t.operation_datetime AS tranche_datetime,
+        t.operation_sum AS tranche_sum,
+        t.doc_id AS tranche_doc_id,
+        tx.operation_datetime,
+        tx.operation_sum,
+        tx.ctrg_inn,
+        tx.ctrg_account,
+        tx.doc_id
+    FROM filtered_tranches t
+    JOIN filtered_transactions tx ON 
+        t.inn = tx.inn 
+        AND t.account = tx.account
+        AND tx.operation_datetime BETWEEN t.operation_datetime AND t.operation_datetime + INTERVAL '10 days 23:59:59'
+),
+-- Находим точные совпадения (Условие 1)
+exact_matches AS (
+    SELECT *
+    FROM all_window_tx
+    WHERE operation_sum = tranche_sum
+),
+-- Группируем оставшиеся транзакции (Условие 2). 
+-- Сюда теперь попадают ЛЮБЫЕ транзакции окна, не попавшие в точное совпадение
+excess_summary AS (
+    SELECT 
+        awt.inn,
+        awt.credit_num,
+        awt.account,
+        awt.tranche_datetime,
+        awt.tranche_sum,
+        awt.tranche_doc_id,
+        SUM(awt.operation_sum) AS total_transaction_sum,
+        MIN(awt.operation_datetime) AS first_transaction_datetime,
+        array_agg(DISTINCT awt.ctrg_inn) AS counterparties_inn,
+        array_agg(DISTINCT awt.ctrg_account) AS counterparties_accounts,
+        string_agg(DISTINCT awt.doc_id, ', ') AS transaction_doc_ids,
+        'EXCESS_SUM' AS match_type
+    FROM all_window_tx awt
+    LEFT JOIN exact_matches em ON 
+        awt.inn = em.inn 
+        AND awt.credit_num = em.credit_num 
+        AND awt.doc_id = em.doc_id
+    -- Исключаем только те строки, которые стали "точными совпадениями"
+    WHERE em.inn IS NULL
+    GROUP BY 
+        awt.inn, awt.credit_num, awt.account, awt.tranche_datetime, awt.tranche_sum, awt.tranche_doc_id
+    -- Проверяем, что итоговая сумма всех собранных операций превысила транш
+    HAVING SUM(awt.operation_sum) > awt.tranche_sum
+)
+SELECT 
+    inn::text,
+    credit_num,
+    account,
+    tranche_datetime,
+    tranche_sum,
+    tranche_doc_id,
+    operation_datetime,
+    operation_sum,
+    ctrg_inn::text,
+    ctrg_account,
+    doc_id,
+    'EXACT_MATCH' AS match_type
+FROM exact_matches
+
+UNION ALL
+
+SELECT 
+    es.inn::text,
+    es.credit_num,
+    es.account,
+    es.tranche_datetime,
+    es.tranche_sum,
+    es.tranche_doc_id,
+    es.first_transaction_datetime,
+    es.total_transaction_sum,
+    CASE WHEN es.counterparties_inn IS NULL THEN NULL ELSE array_to_string(es.counterparties_inn, ', ') END,
+    CASE WHEN es.counterparties_accounts IS NULL THEN NULL ELSE array_to_string(es.counterparties_accounts, ', ') END,
+    es.transaction_doc_ids,
+    es.match_type
+FROM excess_summary es
+
+ORDER BY inn, tranche_datetime;
